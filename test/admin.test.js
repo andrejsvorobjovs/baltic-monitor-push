@@ -28,7 +28,7 @@ afterEach(() => {
   }
 });
 
-async function seedSubscription(id, { endpoint = `https://push.example.com/${id}`, ageDays = 1 } = {}) {
+async function seedSubscription(id, { endpoint = `https://fcm.googleapis.com/wp/${id}`, ageDays = 1 } = {}) {
   const createdAt = new Date(Date.now() - ageDays * 86400000).toISOString();
   await fakeRedis.hset("subscriptions", { [id]: JSON.stringify({ endpoint, createdAt }) });
 }
@@ -63,7 +63,7 @@ test("empty subscription list renders a 'None stored' row, not an error", async 
 });
 
 test("never renders the raw endpoint URL of a stored subscription", async () => {
-  await seedSubscription("sub1", { endpoint: "https://push.googleapis.com/wp/super-secret-token-abc123" });
+  await seedSubscription("sub1", { endpoint: "https://fcm.googleapis.com/wp/super-secret-token-abc123" });
   const res = makeRes();
   await handler({ method: "GET", query: { key: "admin-secret-xyz" } }, res);
   assert.doesNotMatch(res.body, /super-secret-token-abc123/);

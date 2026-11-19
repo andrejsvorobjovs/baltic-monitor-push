@@ -31,6 +31,45 @@ function setCors(res) {
 // (~24 base64url chars). Upper bounds here are generous multiples of
 // that, not exact — just enough to stop an arbitrarily large string being
 // stored verbatim in every one of up to MAX_SUBSCRIPTIONS Redis entries.
+// A push endpoint is handed to us by the browser and then POSTed to by
+// the server on every alert, forever. Checking only that it is https://
+// means anyone can register any HTTPS URL and have this project send a
+// request to it each time an alert fires -- a blind SSRF primitive, and
+// more practically a fan-out amplifier: seed the list with a victim's
+// URL and the monitor delivers to it on every WATCH/WARN. The per-IP
+// limit of 5/hour bounds how fast that list can be seeded, not how large
+// it gets (MAX_SUBSCRIPTIONS is 50,000).
+//
+// Real subscriptions only ever come from a browser's own push service,
+// and there are few of them. Rejecting anything else costs nothing real
+// and closes the hole.
+//
+// Deliberately generous, and deliberately NOT fail-open: an unlisted but
+// legitimate service would surface as a visible error the subscriber can
+// report, which is recoverable. Silently accepting anything is not.
+const ALLOWED_PUSH_HOSTS = [
+  "fcm.googleapis.com",              // Chrome, Edge, Brave, Opera, Samsung
+  "android.googleapis.com",          // older FCM endpoints, still issued
+  "updates.push.services.mozilla.com", // Firefox
+  "web.push.apple.com",              // Safari / iOS web push
+];
+// WNS issues per-datacentre hostnames (db5p.notify.windows.com, ...), so
+// legacy Edge is matched on suffix rather than listed host by host.
+const ALLOWED_PUSH_SUFFIXES = [".notify.windows.com"];
+
+function isAllowedPushEndpoint(endpoint) {
+  let url;
+  try {
+    url = new URL(endpoint);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "https:") return false;
+  const host = url.hostname.toLowerCase();
+  if (ALLOWED_PUSH_HOSTS.includes(host)) return true;
+  return ALLOWED_PUSH_SUFFIXES.some((s) => host.endsWith(s));
+}
+
 const MAX_ENDPOINT_LENGTH = 512;
 const MAX_P256DH_LENGTH = 128;
 const MAX_AUTH_LENGTH = 64;
@@ -39,6 +78,7 @@ function isValidSubscription(body) {
   if (!body || typeof body !== "object") return false;
   if (typeof body.endpoint !== "string" || !body.endpoint.startsWith("https://")) return false;
   if (body.endpoint.length > MAX_ENDPOINT_LENGTH) return false;
+  if (!isAllowedPushEndpoint(body.endpoint)) return false;
   const keys = body.keys;
   if (!keys || typeof keys !== "object") return false;
   if (typeof keys.p256dh !== "string" || keys.p256dh.length < 20 || keys.p256dh.length > MAX_P256DH_LENGTH) return false;

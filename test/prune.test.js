@@ -34,7 +34,7 @@ function authedReq() {
 async function seedSubscription(id, ageDays) {
   const createdAt = new Date(Date.now() - ageDays * 86400000).toISOString();
   await fakeRedis.hset("subscriptions", {
-    [id]: JSON.stringify({ endpoint: `https://push.example.com/${id}`, createdAt }),
+    [id]: JSON.stringify({ endpoint: `https://fcm.googleapis.com/wp/${id}`, createdAt }),
   });
 }
 
@@ -67,7 +67,7 @@ test("a subscription over a year old is pruned", async () => {
 });
 
 test("an entry with no createdAt at all is pruned (unverifiable = treated as stale)", async () => {
-  await fakeRedis.hset("subscriptions", { "no-date": JSON.stringify({ endpoint: "https://push.example.com/x" }) });
+  await fakeRedis.hset("subscriptions", { "no-date": JSON.stringify({ endpoint: "https://fcm.googleapis.com/wp/x" }) });
   const res = makeRes();
   await handler(authedReq(), res);
   assert.equal(res.body.pruned, 1);

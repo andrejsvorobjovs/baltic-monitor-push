@@ -44,7 +44,7 @@ function authedReq(body) {
   return { method: "POST", headers: { authorization: "Bearer notify-secret-123" }, body };
 }
 
-async function seedSubscription(id, { ageDays = 1, endpoint = `https://push.example.com/${id}` } = {}) {
+async function seedSubscription(id, { ageDays = 1, endpoint = `https://fcm.googleapis.com/wp/${id}` } = {}) {
   const createdAt = new Date(Date.now() - ageDays * 86400000).toISOString();
   await fakeRedis.hset("subscriptions", {
     [id]: JSON.stringify({ endpoint, keys: { p256dh: "p", auth: "a" }, createdAt }),
@@ -143,8 +143,8 @@ test("a dead subscription is pruned without being retried", async () => {
 });
 
 test("one subscriber's transient failure does not stop another's delivery", async () => {
-  await seedSubscription("bad", { ageDays: 1, endpoint: "https://push.example.com/bad" });
-  await seedSubscription("good", { ageDays: 1, endpoint: "https://push.example.com/good" });
+  await seedSubscription("bad", { ageDays: 1, endpoint: "https://fcm.googleapis.com/wp/bad" });
+  await seedSubscription("good", { ageDays: 1, endpoint: "https://fcm.googleapis.com/wp/good" });
   fakeWebPush.sendNotification = async (sub) => {
     if (sub.endpoint.endsWith("/bad")) {
       const err = new Error("busy");
