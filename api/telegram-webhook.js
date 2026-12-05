@@ -1,4 +1,4 @@
-// Instant replacement for the polling-based /scan /mute /ignore /quietmode
+// Instant replacement for the polling-based /scan
 // command listener that main.py used to run itself (removed -- see the
 // main baltic-monitor repo's README changelog -- because polling on
 // GitHub Actions' best-effort schedule averaged ~1.8h of lag, too slow to
@@ -61,35 +61,6 @@ async function triggerScan(extraInputs = {}) {
   }
 }
 
-// Reads a JSON file from the repo's default branch, returning both the
-// parsed content and the blob sha the Contents API requires for the
-// follow-up PUT (GitHub rejects a write that doesn't name the exact
-// current sha -- this is what stops two concurrent edits from silently
-// clobbering each other).
-async function readRepoJson(path) {
-  const resp = await githubRequest(`/repos/${REPO_OWNER}/${REPO_NAME}/contents/${path}`);
-  if (!resp.ok) throw new Error(`failed to read ${path}: ${resp.status} ${await resp.text()}`);
-  const data = await resp.json();
-  const content = JSON.parse(Buffer.from(data.content, "base64").toString("utf-8"));
-  return { content, sha: data.sha };
-}
-
-async function writeRepoJson(path, content, sha, commitMessage) {
-  const body = Buffer.from(JSON.stringify(content)).toString("base64");
-  const resp = await githubRequest(`/repos/${REPO_OWNER}/${REPO_NAME}/contents/${path}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      message: commitMessage,
-      content: body,
-      sha,
-      branch: "main",
-      committer: { name: "baltic-monitor-bot", email: "actions@github.com" },
-    }),
-  });
-  if (!resp.ok) throw new Error(`failed to write ${path}: ${resp.status} ${await resp.text()}`);
-}
-
 async function replyToTelegram(chatId, text) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) return; // can trigger actions without this, just can't confirm back
@@ -102,40 +73,20 @@ async function replyToTelegram(chatId, text) {
                         // would make it retry-deliver the original command
 }
 
-// /mute and /ignore both append-if-absent into the same small config file
-// shape ({"muted_keywords": [...], "ignored_sources": [...]}) that
-// main.py's load_mute_config()/is_muted() already read every scan --
-// nothing on the Python side needs to change for this to take effect on
-// the very next scan.
-async function handleMuteOrIgnore(field, value, chatId) {
-  if (!value) {
-    await replyToTelegram(chatId, `Usage: /${field === "muted_keywords" ? "mute <keyword>" : "ignore <source name>"}`);
-    return;
-  }
-  const { content, sha } = await readRepoJson("mute_config.json");
-  content[field] = content[field] || [];
-  if (content[field].includes(value)) {
-    await replyToTelegram(chatId, `Already ${field === "muted_keywords" ? "muted" : "ignored"}: "${value}"`);
-    return;
-  }
-  content[field].push(value);
-  await writeRepoJson("mute_config.json", content, sha,
-    `Add "${value}" to ${field} [skip ci]`);
-  await replyToTelegram(chatId, `Added "${value}" to ${field === "muted_keywords" ? "muted keywords" : "ignored sources"}. Takes effect on the next scan.`);
-}
-
-async function handleQuietMode(chatId) {
-  const { content, sha } = await readRepoJson("settings.json");
-  content.escalation_only = !content.escalation_only;
-  await writeRepoJson("settings.json", content, sha,
-    `Toggle escalation_only to ${content.escalation_only} [skip ci]`);
-  await replyToTelegram(
-    chatId,
-    content.escalation_only
-      ? "Quiet mode ON -- your private chat now only gets WATCH/WARN and problems, no more routine QUIET digests. The public channel is unaffected (QUIET never reached it anyway)."
-      : "Quiet mode OFF -- your private chat is back to getting every scan's digest, same as before."
-  );
-}
+// /mute, /ignore and /quietmode were removed on 2026-12-05. They wrote
+// mute_config.json / settings.json straight into baltic-monitor, so
+// GITHUB_PAT needed Contents: write -- the power to change the engine's
+// code and workflows, and through them read every Actions secret. That
+// token sits in Vercel with no expiry. A full search of the repo's
+// history found zero commits from any of the three commands: the risk
+// was being paid for features never used. The owner cut Contents from
+// the token the same night; this token can now only start workflows.
+// They still get a reply, so a habit of typing one is not met with
+// silence. Change those files with a commit instead.
+const REMOVED_COMMANDS = ["/mute", "/ignore", "/quietmode"];
+const REMOVED_REPLY =
+  "That command was removed (2026-12-05): it needed write access to the repo, " +
+  "which this bot no longer has, on purpose. Ask for the change to be committed instead.";
 
 export default async function handler(req, res) {
   if (req.method !== "POST") {
@@ -261,16 +212,8 @@ export default async function handler(req, res) {
       // failure, not sabotage.
       await triggerScan({ entsoe_check: "true" });
       await replyToTelegram(chatId, "Checking Baltic power grid outages via ENTSO-E -- reply coming in about 20-30 seconds.");
-    } else if (text === "/mute" || text.startsWith("/mute ")) {
-      // Was text.startsWith("/mute") with no word boundary, so a typo
-      // like "/mutedecision" (no space) parsed as /mute with keyword
-      // "decision" instead of falling through to "unrecognized, no
-      // action" -- exact-match style, same as every other command here.
-      await handleMuteOrIgnore("muted_keywords", text.slice("/mute".length).trim(), chatId);
-    } else if (text === "/ignore" || text.startsWith("/ignore ")) {
-      await handleMuteOrIgnore("ignored_sources", text.slice("/ignore".length).trim(), chatId);
-    } else if (text === "/quietmode") {
-      await handleQuietMode(chatId);
+    } else if (REMOVED_COMMANDS.some((c) => text === c || text.startsWith(c + " "))) {
+      await replyToTelegram(chatId, REMOVED_REPLY);
     } else if (text === "/help" || text === "/start") {
       await replyToTelegram(chatId,
         "Commands:\n/scan -- trigger a scan now\n/gpsjam -- check today's Baltic GPS-jamming picture (informational only, never an alert)\n" +
@@ -279,9 +222,7 @@ export default async function handler(req, res) {
         "/notam -- current Latvia NOTAMs filtered to military-relevant ones (informational only, never an alert)\n" +
         "/notmar -- current Estonia/Latvia Notices to Mariners filtered to security-relevant keywords (informational only, never an alert)\n" +
         "/firms -- NASA satellite thermal hotspot snapshot of the Baltic (informational only, not confirmed activity, never an alert)\n" +
-        "/gridoutage -- forced power-generation outages across Estonia/Latvia/Lithuania via ENTSO-E (informational only, generation only, never an alert)\n" +
-        "/mute <keyword> -- mute a keyword\n" +
-        "/ignore <source name> -- ignore a source\n/quietmode -- toggle quiet mode for this chat");
+        "/gridoutage -- forced power-generation outages across Estonia/Latvia/Lithuania via ENTSO-E (informational only, generation only, never an alert)");
     }
     // Anything else: no reply, matches the old polling listener's behavior
     // of only responding to recognized commands.
