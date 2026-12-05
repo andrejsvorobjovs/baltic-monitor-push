@@ -1,8 +1,9 @@
-// This endpoint has real write access to the main baltic-monitor repo
-// (commits mute_config.json/settings.json, triggers scan.yml) via a
-// GitHub PAT -- its two auth layers (Telegram's webhook secret, then the
-// owner's chat id) are the only thing standing between "someone found
-// this URL" and "someone can push commits to the repo." That risk is
+// This endpoint can start workflows in the main baltic-monitor repo
+// (triggers scan.yml) via a GitHub PAT with Actions: write. Until
+// 2026-12-05 it could also commit files there. Its two auth layers
+// (Telegram's webhook secret, then the owner's chat id) are the only
+// thing standing between "someone found this URL" and "someone can
+// start runs in the repo." That risk is
 // exactly why this has tests at all, despite the rest of this project
 // having none yet -- it's the highest-value place to start.
 import { test, beforeEach, afterEach } from "node:test";
@@ -240,80 +241,35 @@ test("/scan's workflow dispatch still sends empty inputs (unchanged behavior)", 
   assert.deepEqual(body.inputs, {});
 });
 
-test("/mute <keyword> reads, appends, and writes mute_config.json", async () => {
-  const res = makeRes();
-  await handler(makeReq({ message: { chat: { id: 999888 }, text: "/mute wildfire" } }, "wh-secret-123"), res);
-  assert.equal(res.statusCode, 200);
-  const putCall = calls.find((c) => c.url.includes("/contents/mute_config.json") && c.opts?.method === "PUT");
-  assert.ok(putCall, "expected a PUT to mute_config.json");
-  const body = JSON.parse(putCall.opts.body);
-  const decoded = JSON.parse(Buffer.from(body.content, "base64").toString("utf-8"));
-  assert.deepEqual(decoded.muted_keywords, ["wildfire"]);
-  assert.deepEqual(decoded.ignored_sources, []);
-});
+// /mute, /ignore and /quietmode were removed 2026-12-05 because they
+// needed Contents: write on baltic-monitor (see the comment above
+// REMOVED_COMMANDS). These guard the removal: the bot answers, and makes
+// no GitHub call at all, so the token never needs that permission again.
+for (const text of ["/mute wildfire", "/mute", "/ignore Some Source", "/quietmode"]) {
+  test(`${text} is refused with a reply and touches no GitHub API`, async () => {
+    const res = makeRes();
+    await handler(makeReq({ message: { chat: { id: 999888 }, text } }, "wh-secret-123"), res);
+    assert.equal(res.statusCode, 200);
+    assert.ok(!calls.some((c) => c.url.includes("api.github.com")), "no GitHub call");
+    const reply = calls.find((c) => c.url.includes("api.telegram.org"));
+    assert.ok(reply, "expected a reply");
+    assert.match(JSON.parse(reply.opts.body).text, /removed/);
+  });
+}
 
-test("/mute with no argument sends a usage reply and writes nothing", async () => {
-  const res = makeRes();
-  await handler(makeReq({ message: { chat: { id: 999888 }, text: "/mute" } }, "wh-secret-123"), res);
-  assert.equal(res.statusCode, 200);
-  assert.ok(!calls.some((c) => c.opts?.method === "PUT"));
-  const reply = calls.find((c) => c.url.includes("api.telegram.org"));
-  assert.ok(reply);
-  assert.match(JSON.parse(reply.opts.body).text, /Usage/);
-});
-
-test("a mistyped command like /mutedecision (no space) is treated as unrecognized, not /mute", async () => {
-  // Real bug: text.startsWith("/mute") with no word boundary parsed
-  // "/mutedecision" as /mute with keyword "decision" instead of falling
-  // through to "unrecognized, no action" -- exact-match style, same as
-  // every other command here.
+test("a mistyped command like /mutedecision (no space) is treated as unrecognized", async () => {
   const res = makeRes();
   await handler(makeReq({ message: { chat: { id: 999888 }, text: "/mutedecision" } }, "wh-secret-123"), res);
   assert.equal(res.statusCode, 200);
   assert.equal(calls.length, 0, "an unrecognized command must trigger no API calls at all");
 });
 
-test("/mute on an already-muted keyword does not duplicate it", async () => {
-  const origFetch = global.fetch;
-  global.fetch = async (url, opts) => {
-    if (url.includes("/contents/mute_config.json") && opts?.method !== "PUT") {
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          content: Buffer.from(JSON.stringify({ muted_keywords: ["wildfire"], ignored_sources: [] })).toString("base64"),
-          sha: "abc123",
-        }),
-      };
-    }
-    return origFetch(url, opts);
-  };
-  const res = makeRes();
-  await handler(makeReq({ message: { chat: { id: 999888 }, text: "/mute wildfire" } }, "wh-secret-123"), res);
-  assert.equal(res.statusCode, 200);
-  assert.ok(!calls.some((c) => c.opts?.method === "PUT"), "must not write when the keyword is already present");
-});
-
-test("/ignore <source> reads, appends, and writes mute_config.json's ignored_sources", async () => {
-  const res = makeRes();
-  await handler(makeReq({ message: { chat: { id: 999888 }, text: "/ignore Some Source" } }, "wh-secret-123"), res);
-  const putCall = calls.find((c) => c.url.includes("/contents/mute_config.json") && c.opts?.method === "PUT");
-  assert.ok(putCall);
-  const body = JSON.parse(putCall.opts.body);
-  const decoded = JSON.parse(Buffer.from(body.content, "base64").toString("utf-8"));
-  assert.deepEqual(decoded.ignored_sources, ["Some Source"]);
-});
-
-test("/quietmode toggles escalation_only and replies with the new state", async () => {
-  const res = makeRes();
-  await handler(makeReq({ message: { chat: { id: 999888 }, text: "/quietmode" } }, "wh-secret-123"), res);
-  const putCall = calls.find((c) => c.url.includes("/contents/settings.json") && c.opts?.method === "PUT");
-  assert.ok(putCall);
-  const body = JSON.parse(putCall.opts.body);
-  const decoded = JSON.parse(Buffer.from(body.content, "base64").toString("utf-8"));
-  assert.equal(decoded.escalation_only, true);
-  const reply = calls.find((c) => c.url.includes("api.telegram.org"));
-  assert.match(JSON.parse(reply.opts.body).text, /Quiet mode ON/);
+test("the webhook source never writes repo contents", async () => {
+  // The token behind it has no Contents permission any more; a future
+  // write would fail in production, so fail it here first.
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../api/telegram-webhook.js", import.meta.url), "utf-8");
+  assert.doesNotMatch(src, /\/contents\//);
 });
 
 test("unrecognized text triggers no action at all", async () => {

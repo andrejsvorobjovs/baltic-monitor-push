@@ -75,12 +75,12 @@ since they're also small Vercel serverless functions: six in total.
   ais_status` — a short live AIS ship-tracking snapshot of the Baltic
   Sea via aisstream.io (also private chat only, informational only,
   see the main repo's README for the full design discussion including
-  why this needs its own `AISSTREAM_API_KEY`); `/mute
-  <keyword>` and `/ignore <source>` commit an update to the main repo's
-  `mute_config.json`; `/quietmode` toggles `escalation_only` in
-  `settings.json`. All commit/dispatch paths use the same GitHub
-  Contents/Actions API the old in-repo code touched, just called from
-  here instead of from inside a scan.
+  why this needs its own `AISSTREAM_API_KEY`); `/mute`,
+  `/ignore` and `/quietmode` were removed on 2026-12-05: they committed
+  files to the main repo, which needed Contents: write on a never-expiring
+  token stored here, and the repo's history shows none of them was ever
+  used. They now reply that they were removed. Every remaining command
+  only dispatches `scan.yml`.
 
 Subscriptions are stored in Upstash Redis (connected via Vercel's
 Storage tab). No personal data is collected — a push subscription is
@@ -131,10 +131,10 @@ nothing else.
   the second auth layer above — any command from a different chat id is
   ignored.
 - `GITHUB_PAT` — a GitHub **fine-grained** personal access token, scoped
-  to **only** the `baltic-monitor` repository, with exactly two
-  permissions: Contents (Read and write) and Actions (Read and write).
-  Nothing else — this token can commit files and trigger workflow runs in
-  that one repo and nothing more. Generate at
+  to **only** the `baltic-monitor` repository, with exactly one
+  permission: Actions (Read and write). **No Contents** (removed
+  2026-12-05): with it, a leaked token could change the engine's code and
+  read every secret; without it, it can only start and stop runs. Generate at
   github.com/settings/personal-access-tokens/new.
 
 ### Setup — Telegram webhook commands
@@ -150,8 +150,7 @@ nothing else.
      -d secret_token="<YOUR_TELEGRAM_WEBHOOK_SECRET>"
    ```
    A `{"ok":true,"result":true,...}` response confirms it's registered.
-3. That's it — `/scan`, `/gpsjam`, `/ais`, `/mute <keyword>`, `/ignore
-   <source name>`, and `/quietmode` sent to the bot from your own chat
+3. That's it — `/scan`, `/gpsjam`, `/ais` and the other scan commands sent to the bot from your own chat
    now respond within a couple seconds (or ~30-40s for `/gpsjam`,
    `/ais`, and `/scan`, which wait on a real workflow run) instead of
    up to ~1.8h.
@@ -168,8 +167,9 @@ test file per function, all six now covered:
   wrong sender chat id, and an unset `TELEGRAM_WEBHOOK_SECRET` itself —
   each must produce zero API calls, not just a rejected response), every
   command (`/scan`, `/gpsjam`, `/ais`, `/military`, `/notam`, `/notmar`,
-  `/firms`, `/mute`, `/ignore`, `/quietmode`, `/help`), and edge cases (no-argument
-  usage text, an already-muted keyword not duplicating, a mistyped
+  `/firms`, `/help`), the removed `/mute`, `/ignore`, `/quietmode`
+  (a reply, no GitHub call), a source check that nothing writes repo
+  contents, and edge cases (a mistyped
   command like `/mutedecision` correctly falling through as
   unrecognized, each command's dispatch carrying its own extra input
   while `/scan`'s still dispatches with none).
