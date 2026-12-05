@@ -185,3 +185,20 @@ test file per function, all six now covered:
 
 Runs on every push via `.github/workflows/tests.yml`, same pattern as
 the main `baltic-monitor` repo's `tests.yml`.
+
+## Workflow triggers (Vercel crons)
+
+`vercel.json` starts three baltic-monitor workflows on time, because
+GitHub's own schedule runs up to ~3h late (scans) and ~10h late (daily
+report):
+
+| endpoint | workflow | UTC hours |
+|---|---|---|
+| `/api/cron-scan` | `scan.yml` | 01, 07, 13, 19 |
+| `/api/cron-fastscan` | `fastscan.yml` | 04, 10, 16, 22 |
+| `/api/cron-daily-report` | `daily-report.yml` | 19 |
+
+Each runs within its hour (Vercel Hobby precision). Requires
+`CRON_SECRET` and `GH_DISPATCH_TOKEN` in the Vercel project (see
+`lib/dispatch.js`). Until both are set every endpoint answers 503, and
+the GitHub schedules carry on as the backup.
