@@ -111,3 +111,14 @@ test("rejects a non-GET/POST method with 405 once authorized", async () => {
   await handler({ method: "DELETE", query: {}, body: { key: "admin-secret-xyz" } }, res);
   assert.equal(res.statusCode, 405);
 });
+
+test("admin responses never leak the key onward or allow framing", async () => {
+  for (const query of [{ key: "admin-secret-xyz" }, { key: "wrong" }]) {
+    const res = makeRes();
+    await handler({ method: "GET", query }, res);
+    assert.equal(res.headers["Referrer-Policy"], "no-referrer");
+    assert.equal(res.headers["Cache-Control"], "no-store");
+    assert.equal(res.headers["X-Frame-Options"], "DENY");
+    assert.match(res.headers["Content-Security-Policy"], /frame-ancestors 'none'/);
+  }
+});

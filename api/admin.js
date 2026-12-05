@@ -53,7 +53,25 @@ function page(body) {
 </style></head><body>${body}</body></html>`;
 }
 
+// The admin key travels in the URL (?key=...), so the page must never
+// leak it onward or be stored anywhere (2026-12-05 audit):
+//   no-referrer  -- a click on any link would otherwise send the full URL,
+//                   key included, to the next site in the Referer header;
+//   no-store     -- keeps the keyed page out of browser and proxy caches;
+//   frame DENY   -- the page has one-click "Delete all" buttons, so it
+//                   must not be framed by another site (clickjacking);
+//   noindex      -- belt to the <meta robots> braces.
+// Set before the auth check, so the 401 page carries them too.
+function setSecurityHeaders(res) {
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+}
+
 export default async function handler(req, res) {
+  setSecurityHeaders(res);
   const key = req.method === "GET" ? req.query.key : (req.body && req.body.key);
 
   if (!isAuthorized(key)) {
