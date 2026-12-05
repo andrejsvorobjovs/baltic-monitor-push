@@ -24,6 +24,25 @@ webpush.setVapidDetails(
 // here too so a notify call doesn't waste a send attempt on something
 // already past expiry, and so expiry still happens even on a notify-only
 // run if prune.js were ever skipped.
+// Where tapping the notification opens. Until 2026-12-05 this was
+// hard-coded to /#status, the sixth section of the page, so a reader who
+// tapped an alert landed below the live readout and never saw the level
+// or the reason. The engine now sends a per-alert link
+// (main.py alert_url: /#alert-MMDD-HHMM) and this honours it.
+//
+// Only our own site is accepted. The caller is authenticated, but this
+// URL is opened on every subscriber's device, so a leaked notify secret
+// must not be able to send all of them somewhere else. Anything else
+// falls back to the live readout (#now), never to an error: a bad link
+// must not cost anyone the alert itself.
+const SITE = "https://balticsignalmonitor.com/";
+export function safeUrl(url) {
+  if (typeof url === "string" && url.length <= 200 && url.startsWith(SITE) && !/[\s<>"']/.test(url)) {
+    return url;
+  }
+  return SITE + "#now";
+}
+
 const MAX_SUBSCRIPTION_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 
 // Promise.allSettled around each entry's whole handler already stops one
@@ -90,17 +109,13 @@ export default async function handler(req, res) {
     return;
   }
 
-  const { title, body } = req.body || {};
+  const { title, body, url } = req.body || {};
   if (!title || !body) {
     res.status(400).json({ error: "title and body required" });
     return;
   }
 
-  const payload = JSON.stringify({
-    title,
-    body,
-    url: "https://balticsignalmonitor.com/#status",
-  });
+  const payload = JSON.stringify({ title, body, url: safeUrl(url) });
 
   const all = (await redis.hgetall("subscriptions")) || {};
   const entries = Object.entries(all);

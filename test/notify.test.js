@@ -19,7 +19,7 @@ const fakeWebPush = {
 };
 mock.module("web-push", { defaultExport: fakeWebPush });
 
-const { default: handler } = await import("../api/notify.js");
+const { default: handler, safeUrl } = await import("../api/notify.js");
 
 const ENV_KEYS = ["WEB_PUSH_NOTIFY_SECRET"];
 let savedEnv;
@@ -253,4 +253,47 @@ test("mixed batch: correctly separates sent, pruned (expired), and failed", asyn
   assert.equal(res.body.total, 3);
   assert.equal(res.body.sent, 1);
   assert.equal(res.body.pruned, 2); // expired (age) + dead (410)
+});
+
+// Per-alert links (2026-12-05): the tap must open the alert on our site,
+// and nothing else, even with a valid secret.
+
+test("safeUrl keeps a per-alert link on our own site", () => {
+  assert.equal(safeUrl("https://balticsignalmonitor.com/#alert-1205-0906"),
+    "https://balticsignalmonitor.com/#alert-1205-0906");
+});
+
+test("safeUrl refuses other hosts and look-alikes, falling back to the readout", () => {
+  for (const bad of [
+    "https://evil.example/#alert-1",
+    "https://balticsignalmonitor.com.evil.example/",
+    "http://balticsignalmonitor.com/#now",
+    "javascript:alert(1)",
+    "https://balticsignalmonitor.com/\"><script>",
+    undefined,
+    42,
+    "https://balticsignalmonitor.com/" + "a".repeat(300),
+  ]) {
+    assert.equal(safeUrl(bad), "https://balticsignalmonitor.com/#now", String(bad));
+  }
+});
+
+test("the sent payload carries the alert link", async () => {
+  await seedSubscription("s1");
+  let sent;
+  fakeWebPush.sendNotification = async (_sub, payload) => { sent = JSON.parse(payload); return {}; };
+  const res = makeRes();
+  await handler(authedReq({ title: "t", body: "b", url: "https://balticsignalmonitor.com/#alert-1205-0906" }), res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(sent.url, "https://balticsignalmonitor.com/#alert-1205-0906");
+});
+
+test("a payload without a url still sends, to the readout", async () => {
+  await seedSubscription("s1");
+  let sent;
+  fakeWebPush.sendNotification = async (_sub, payload) => { sent = JSON.parse(payload); return {}; };
+  const res = makeRes();
+  await handler(authedReq({ title: "t", body: "b" }), res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(sent.url, "https://balticsignalmonitor.com/#now");
 });
