@@ -1,5 +1,13 @@
 {
   "crons": [
-    { "path": "/api/cron-daily-report", "schedule": "0 19 * * *" }
+    { "path": "/api/cron-daily-report", "schedule": "0 19 * * *" },
+    { "path": "/api/cron-scan", "schedule": "0 1 * * *" },
+    { "path": "/api/cron-scan", "schedule": "0 7 * * *" },
+    { "path": "/api/cron-scan", "schedule": "0 13 * * *" },
+    { "path": "/api/cron-scan", "schedule": "0 19 * * *" },
+    { "path": "/api/cron-fastscan", "schedule": "0 4 * * *" },
+    { "path": "/api/cron-fastscan", "schedule": "0 10 * * *" },
+    { "path": "/api/cron-fastscan", "schedule": "0 16 * * *" },
+    { "path": "/api/cron-fastscan", "schedule": "0 22 * * *" }
   ]
 }
