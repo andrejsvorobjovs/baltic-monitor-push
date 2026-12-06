@@ -223,3 +223,30 @@ and KV. It cannot read code (no Contents permission), so code diffs are the
 engine watcher's job. The dispatch always runs first; a tripwire failure is
 logged and can never stop a scan. State in KV: `watch:last_run_id`,
 `watch:events`, `watch:last_sweep`, `watch:disabled:*`, `watch:sweep_stale`.
+
+## Lockdown, 2026-12-06
+
+The owner's switch for "this project may be compromised". From the
+owner's private Telegram chat only (webhook secret + owner chat id):
+
+- `/lockdown` arms it; `/confirm_lockdown` within 2 minutes fires it. Two
+  steps because every tripwire alert contains a tappable `/lockdown`.
+- `/unlock` + `/confirm_unlock` lift it. `/lockstatus` reports it.
+
+While locked:
+- `api/notify.js` refuses every web push with 423, even with the right
+  secret (the check runs here, out of an attacker's GitHub reach).
+- `api/lockdown.js` (public GET, no-store) says `{locked: true}`. The
+  engine skips every public post when it reads that; the site shows a
+  full-width "may be compromised" banner.
+- On a KV failure the endpoint says `{locked: null}` (503) and both
+  readers carry on: an outage must never silence the monitor or put up a
+  false banner.
+
+Lockdown cannot stop someone posting directly with a stolen token. The
+confirmation reply lists, in order, the revocations to do by hand.
+
+Tripwire alerts now use Telegram HTML with every attacker-written piece
+(run titles, branch and file names) in `<code>`, which Telegram never
+turns into links. If Telegram rejects the HTML, the same words go out as
+plain text.

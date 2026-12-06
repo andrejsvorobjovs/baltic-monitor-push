@@ -297,3 +297,15 @@ test("a payload without a url still sends, to the readout", async () => {
   assert.equal(res.statusCode, 200);
   assert.equal(sent.url, "https://balticsignalmonitor.com/#now");
 });
+
+test("lockdown: every push is refused, even with the correct secret", async () => {
+  await fakeRedis.hset("subscriptions", { a: JSON.stringify({ endpoint: "https://fcm.googleapis.com/x", keys: {} }) });
+  await fakeRedis.set("lockdown", { locked: true, since: "2026-12-06T22:00:00Z" });
+  let sends = 0;
+  fakeWebPush.sendNotification = async () => { sends++; };
+  const res = makeRes();
+  await handler({ method: "POST", headers: { authorization: "Bearer notify-secret-123" },
+    body: { title: "WARN", body: "fake" } }, res);
+  assert.equal(res.statusCode, 423);
+  assert.equal(sends, 0);
+});

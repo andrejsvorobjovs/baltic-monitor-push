@@ -83,6 +83,33 @@ async function replyToTelegram(chatId, text) {
 // the token the same night; this token can now only start workflows.
 // They still get a reply, so a habit of typing one is not met with
 // silence. Change those files with a commit instead.
+// Lockdown commands (see lib/lockdown.js). KV is opened lazily, so the
+// rest of the bot keeps working if KV is down; a lockdown command then
+// says plainly that it failed, instead of pretending.
+async function lockdownCommand(text) {
+  const lk = await import("../lib/lockdown.js");
+  if (!process.env.KV_REST_API_URL || !process.env.KV_REST_API_TOKEN) {
+    return "Lockdown storage (KV) is not configured, so lockdown is NOT active. Revoke tokens by hand.";
+  }
+  const { Redis } = await import("@upstash/redis");
+  const redis = new Redis({ url: process.env.KV_REST_API_URL, token: process.env.KV_REST_API_TOKEN });
+  if (text === "/lockdown") { await lk.arm(redis, "lock"); return lk.ARM_LOCK_REPLY; }
+  if (text === "/unlock") { await lk.arm(redis, "unlock"); return lk.ARM_UNLOCK_REPLY; }
+  if (text === "/confirm_lockdown") {
+    if (!(await lk.consume(redis, "lock"))) return lk.NOTHING_ARMED_REPLY;
+    await lk.setLockdown(redis, true);
+    return lk.LOCKED_REPLY;
+  }
+  if (text === "/confirm_unlock") {
+    if (!(await lk.consume(redis, "unlock"))) return lk.NOTHING_ARMED_REPLY;
+    await lk.setLockdown(redis, false);
+    return lk.UNLOCKED_REPLY;
+  }
+  const st = await lk.getLockdown(redis);
+  return st.locked ? `🔒 Lockdown is ACTIVE since ${st.since}.` : "🔓 No lockdown. Public posting is normal.";
+}
+const LOCKDOWN_COMMANDS = ["/lockdown", "/confirm_lockdown", "/unlock", "/confirm_unlock", "/lockstatus"];
+
 const REMOVED_COMMANDS = ["/mute", "/ignore", "/quietmode"];
 const REMOVED_REPLY =
   "That command was removed (2026-12-05): it needed write access to the repo, " +
@@ -131,7 +158,10 @@ export default async function handler(req, res) {
   }
 
   try {
-    if (text === "/scan") {
+    if (LOCKDOWN_COMMANDS.includes(text.split("@")[0])) {
+      // "@BotName" suffix: Telegram appends it when a command is tapped in some clients.
+      await replyToTelegram(chatId, await lockdownCommand(text.split("@")[0]));
+    } else if (text === "/scan") {
       await triggerScan();
       await replyToTelegram(chatId, "Scan triggered. It'll post here (and to the channel, if relevant) in about a minute.");
     } else if (text === "/gpsjam") {
@@ -216,7 +246,9 @@ export default async function handler(req, res) {
       await replyToTelegram(chatId, REMOVED_REPLY);
     } else if (text === "/help" || text === "/start") {
       await replyToTelegram(chatId,
-        "Commands:\n/scan -- trigger a scan now\n/gpsjam -- check today's Baltic GPS-jamming picture (informational only, never an alert)\n" +
+        "Commands:\n/lockdown -- project may be compromised: stop all public posting + site banner (asks to confirm)\n" +
+        "/unlock -- lift a lockdown (asks to confirm)\n/lockstatus -- is lockdown on?\n" +
+        "/scan -- trigger a scan now\n/gpsjam -- check today's Baltic GPS-jamming picture (informational only, never an alert)\n" +
         "/ais -- short live AIS ship snapshot of the Baltic (informational only, never an alert)\n" +
         "/military -- live military aircraft snapshot of the Baltic (informational only, never an alert)\n" +
         "/notam -- current Latvia NOTAMs filtered to military-relevant ones (informational only, never an alert)\n" +
