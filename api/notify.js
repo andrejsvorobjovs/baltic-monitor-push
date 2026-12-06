@@ -3,6 +3,7 @@
 // WATCH/WARN -> QUIET recovery. Sends a short push to every stored
 // browser subscription and prunes any that come back permanently dead.
 import { Redis } from "@upstash/redis";
+import { getLockdown } from "../lib/lockdown.js";
 import webpush from "web-push";
 import crypto from "node:crypto";
 
@@ -113,6 +114,21 @@ export default async function handler(req, res) {
   if (!title || !body) {
     res.status(400).json({ error: "title and body required" });
     return;
+  }
+
+  // Lockdown (lib/lockdown.js): refuse every push, even from a caller that
+  // holds the notify secret. This check runs here on Vercel, so an
+  // attacker who stole WEB_PUSH_NOTIFY_SECRET from GitHub cannot skip it.
+  // An unreadable flag carries on (fail open): if KV is down, the
+  // subscription read below fails on its own anyway.
+  try {
+    if ((await getLockdown(redis)).locked) {
+      console.error("notify: refused, lockdown is active");
+      res.status(423).json({ error: "locked", sent: 0 });
+      return;
+    }
+  } catch (err) {
+    console.error("notify: could not read lockdown flag, continuing:", err);
   }
 
   const payload = JSON.stringify({ title, body, url: safeUrl(url) });

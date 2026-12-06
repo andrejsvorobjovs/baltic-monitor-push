@@ -17,6 +17,22 @@ export class FakeRedis {
   reset() {
     this.counters.clear();
     this.hashes.clear();
+    this.values = new Map();
+  }
+
+  // Plain get/set/del, for the lockdown flag (lib/lockdown.js).
+  async get(key) {
+    return (this.values || new Map()).has(key) ? this.values.get(key) : null;
+  }
+
+  async set(key, value) {
+    if (!this.values) this.values = new Map();
+    this.values.set(key, value);
+    return "OK";
+  }
+
+  async del(key) {
+    return this.values && this.values.delete(key) ? 1 : 0;
   }
 
   async incr(key) {

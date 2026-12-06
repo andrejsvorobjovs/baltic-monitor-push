@@ -43,7 +43,7 @@ test("classify: side-branch workflow run alerts, tests/watch on branches do not"
     run(3, "watch.yml", { head_branch: "ccr-x", event: "push" }),
   ]);
   assert.equal(alerts.length, 1);
-  assert.match(alerts[0], /scan\.yml ran from side branch "evil"/);
+  assert.match(alerts[0], /<code>scan\.yml<\/code> ran from side branch <code>evil<\/code>/);
 });
 
 test("classify: unknown workflow and unexpected manual start alert", () => {
@@ -54,7 +54,7 @@ test("classify: unknown workflow and unexpected manual start alert", () => {
   ]);
   assert.equal(alerts.length, 2);
   assert.match(alerts[0], /Unknown workflow/);
-  assert.match(alerts[1], /avatars\.yml was started by hand/);
+  assert.match(alerts[1], /avatars\.yml<\/code> was started by hand/);
 });
 
 test("classify: a main push is a digest event; a failed watcher push alerts", () => {
@@ -93,9 +93,9 @@ test("only runs newer than the last check are judged", async () => {
   const { fn, sent } = fakeFetch({ runs });
   await runWatch({ redis: kv, fetchFn: fn, env: ENV, now: NOW });
   assert.equal(sent.length, 1);
-  assert.match(sent[0].text, /"evil"/);
+  assert.match(sent[0].text, /<code>evil<\/code>/);
   assert.equal(sent[0].chat_id, "OWNER");
-  assert.equal(sent[0].parse_mode, undefined);
+  assert.equal(sent[0].parse_mode, "HTML");
 });
 
 test("a disabled workflow alerts once a day, not every run", async () => {
@@ -105,7 +105,7 @@ test("a disabled workflow alerts once a day, not every run", async () => {
   let f = fakeFetch({ workflows });
   await runWatch({ redis: kv, fetchFn: f.fn, env: ENV, now: NOW });
   assert.equal(f.sent.length, 1);
-  assert.match(f.sent[0].text, /watch\.yml is disabled_manually/);
+  assert.match(f.sent[0].text, /watch\.yml<\/code> is disabled_manually/);
   f = fakeFetch({ workflows });
   await runWatch({ redis: kv, fetchFn: f.fn, env: ENV, now: NOW });
   assert.equal(f.sent.length, 0);
@@ -155,4 +155,24 @@ test("daily-report cron asks for the digest; scan crons do not", () => {
   const scan = fs.readFileSync(new URL("../api/cron-scan.js", import.meta.url), "utf8");
   assert.match(daily, /digest: true/);
   assert.ok(!/digest/.test(scan));
+});
+
+test("attacker-written text is escaped and code-wrapped, so it can never become a link or markup", () => {
+  const { alerts } = classifyRuns([run(1, "scan.yml", {
+    head_branch: "x", display_title: "re-login at github-check.com <b>now</b> & hurry" })]);
+  assert.match(alerts[0], /<code>re-login at github-check\.com &lt;b&gt;now&lt;\/b&gt; &amp; hurry<\/code>/);
+  assert.ok(!alerts[0].includes("<b>"));
+});
+
+test("if Telegram rejects the HTML, the same words go out as plain text", async () => {
+  const bodies = [];
+  const fn = async (url, opts) => {
+    bodies.push(JSON.parse(opts.body));
+    return bodies.length === 1 ? { ok: false, status: 400 } : { ok: true };
+  };
+  const { sendOwner } = await import("../lib/watch.js");
+  await sendOwner(fn, ENV, "a <code>b &amp; c</code>");
+  assert.equal(bodies[0].parse_mode, "HTML");
+  assert.equal(bodies[1].parse_mode, undefined);
+  assert.equal(bodies[1].text, "a b & c");
 });
