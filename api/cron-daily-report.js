@@ -9,4 +9,4 @@
 // within 19:00-19:59 UTC = 21:00-21:59 Riga winter time.
 import { makeDispatchHandler } from "../lib/dispatch.js";
 
-export default makeDispatchHandler("daily-report.yml");
+export default makeDispatchHandler("daily-report.yml", undefined, { digest: true });

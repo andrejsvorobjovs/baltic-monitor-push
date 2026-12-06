@@ -202,3 +202,24 @@ Each runs within its hour (Vercel Hobby precision). Requires
 `CRON_SECRET` and `GH_DISPATCH_TOKEN` in the Vercel project (see
 `lib/dispatch.js`). Until both are set every endpoint answers 503, and
 the GitHub schedules carry on as the backup.
+
+## Tripwire (Vercel side), 2026-12-06
+
+Every cron call also runs `lib/watch.js`; the daily-report call also sends
+a **daily summary** to the owner's private chat, even when nothing
+happened. If that summary stops arriving, treat it as an alarm.
+
+Instant alerts, owner's private chat only, never the channel:
+- a baltic-monitor workflow ran from a side branch (workflows on any branch
+  get every secret; `tests.yml`/`watch.yml` exempt, see the file);
+- a workflow was started by hand that is not an expected trigger;
+- an unknown workflow file ran, or any workflow was disabled;
+- the engine watcher (`watch.yml` in baltic-monitor) has not completed a
+  sweep for 6h, or failed on a push.
+
+No new credentials: it reuses `GH_DISPATCH_TOKEN` (Actions read is enough
+to list runs and workflows), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_OWNER_CHAT_ID`
+and KV. It cannot read code (no Contents permission), so code diffs are the
+engine watcher's job. The dispatch always runs first; a tripwire failure is
+logged and can never stop a scan. State in KV: `watch:last_run_id`,
+`watch:events`, `watch:last_sweep`, `watch:disabled:*`, `watch:sweep_stale`.
