@@ -68,3 +68,20 @@ test("vercel.json: every cron runs at most once a day (Hobby limit)", () => {
   assert.deepEqual(hours("/api/cron-scan"), [1, 7, 13, 19]);
   assert.deepEqual(hours("/api/cron-fastscan"), [4, 10, 16, 22]);
 });
+
+// 2026-12-07: watch.yml's hourly GitHub schedule fired once in 11.5 h, so
+// every cron also starts the engine sweep. It must come AFTER the scan
+// dispatch, and a refusal of it must not change the cron's response.
+test("each cron also starts the engine watcher sweep, after the scan, without affecting the response", async () => {
+  globalThis.fetch = mock.fn(async (url) =>
+    url.includes("/watch.yml/") ? { status: 422, text: async () => "no" } : { status: 204 });
+  const res = makeRes();
+  await scan(authed(), res);
+  assert.equal(res.statusCode, 200);
+  const urls = globalThis.fetch.mock.calls.map((c) => c.arguments[0]);
+  assert.match(urls[0], /\/scan\.yml\/dispatches$/);
+  const i = urls.findIndex((u) => u.endsWith("/watch.yml/dispatches"));
+  assert.ok(i > 0, "sweep dispatched after the scan");
+  assert.deepEqual(JSON.parse(globalThis.fetch.mock.calls[i].arguments[1].body),
+    { ref: "main", inputs: { mode: "sweep" } });
+});

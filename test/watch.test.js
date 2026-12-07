@@ -176,3 +176,27 @@ test("if Telegram rejects the HTML, the same words go out as plain text", async 
   assert.equal(bodies[1].parse_mode, undefined);
   assert.equal(bodies[1].text, "a b & c");
 });
+
+// 2026-12-07: Dependabot's first night produced two "Unknown workflow" and
+// two "watcher FAILED" alerts, all false. These pin the narrow exemption.
+test("classify: Dependabot's dynamic update runs and its secret-less watcher pushes are logged, not alerted", () => {
+  const { alerts, events } = classifyRuns([
+    run(1, "dependabot-updates", { event: "dynamic", path: "dynamic/dependabot/dependabot-updates",
+      actor: { login: "dependabot[bot]" }, display_title: "pip in /. - Update #1" }),
+    run(2, "watch.yml", { event: "push", conclusion: "failure", head_branch: "dependabot/x",
+      actor: { login: "dependabot[bot]" } }),
+  ]);
+  assert.equal(alerts.length, 0);
+  assert.equal(events.length, 2);
+});
+
+test("classify: the exemption needs BOTH the dynamic event and the dependabot actor", () => {
+  const { alerts } = classifyRuns([
+    run(1, "dependabot-updates", { event: "push", path: ".github/workflows/dependabot-updates",
+      actor: { login: "dependabot[bot]" } }),
+    run(2, "dependabot-updates", { event: "dynamic", path: "dynamic/dependabot/dependabot-updates",
+      actor: { login: "someone" } }),
+    run(3, "watch.yml", { event: "push", conclusion: "failure", actor: { login: "andrejsvorobjovs" } }),
+  ]);
+  assert.equal(alerts.length, 3);
+});
