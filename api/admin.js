@@ -2,11 +2,16 @@
 // Web Push subscriptions are stored, and clear one or all of them,
 // without needing to open the Vercel/Upstash dashboard directly.
 //
-// Deliberately a SEPARATE secret from WEB_PUSH_NOTIFY_SECRET: this one
-// only ever travels in a browser URL (typed or bookmarked), which is a
-// weaker place to keep a secret than an Authorization header — keeping
-// it separate means a leaked admin URL can't also be used to trigger
-// the automated notify/prune endpoints.
+// Deliberately a SEPARATE secret from WEB_PUSH_NOTIFY_SECRET: it is typed
+// into a browser, a weaker place than an Authorization header, so a leak
+// of it must not also unlock the automated notify/prune endpoints.
+//
+// The key is accepted ONLY in a POST body, never in the URL (2026-12-10
+// audit). It used to be `?key=...`, and the page redirected back to that
+// URL after every action, which put the secret in Vercel's request logs,
+// in browser history and in history sync, where the headers below cannot
+// reach. A GET now only ever shows the password form; an old bookmarked
+// `?key=` link is refused with a note, not honoured.
 //
 // No raw endpoint/keys are ever shown here — there's nothing a name or
 // identity could be attached to in this data, but there's still no
@@ -53,8 +58,8 @@ function page(body) {
 </style></head><body>${body}</body></html>`;
 }
 
-// The admin key travels in the URL (?key=...), so the page must never
-// leak it onward or be stored anywhere (2026-12-05 audit):
+// Kept from when the key travelled in the URL (2026-12-05 audit), and
+// still right for a page that holds the key in its form fields:
 //   no-referrer  -- a click on any link would otherwise send the full URL,
 //                   key included, to the next site in the Referer header;
 //   no-store     -- keeps the keyed page out of browser and proxy caches;
@@ -70,10 +75,35 @@ function setSecurityHeaders(res) {
   res.setHeader("X-Robots-Tag", "noindex, nofollow");
 }
 
+function loginPage(note) {
+  return page(`<h1>Push admin</h1>
+    ${note ? `<p class="muted">${escapeHtml(note)}</p>` : ""}
+    <form method="POST" autocomplete="off">
+      <input type="password" name="key" required autofocus aria-label="Admin key"
+        style="padding:8px;width:100%;max-width:360px;box-sizing:border-box;">
+      <input type="hidden" name="action" value="view">
+      <p><button class="btn" type="submit" style="background:#2f6f6a">Open</button></p>
+    </form>`);
+}
+
 export default async function handler(req, res) {
   setSecurityHeaders(res);
-  const key = req.method === "GET" ? req.query.key : (req.body && req.body.key);
 
+  if (req.method === "GET") {
+    // Never authenticate from the URL, even with the right key: that is
+    // exactly the leak this page was changed to stop.
+    const note = req.query && req.query.key
+      ? "Links with the key in them no longer work, because the key ended up in logs and browser history. Type it below instead, and delete the old bookmark."
+      : "";
+    res.status(200).setHeader("Content-Type", "text/html").send(loginPage(note));
+    return;
+  }
+  if (req.method !== "POST") {
+    res.status(405).json({ error: "method not allowed" });
+    return;
+  }
+
+  const key = req.body && req.body.key;
   if (!isAuthorized(key)) {
     res.status(401).setHeader("Content-Type", "text/html").send(
       page("<h1>Unauthorized</h1><p class=\"muted\">Missing or incorrect key.</p>")
@@ -81,24 +111,16 @@ export default async function handler(req, res) {
     return;
   }
 
-  if (req.method === "POST") {
-    const action = req.body && req.body.action;
-    if (action === "clear") {
-      const all = (await redis.hgetall("subscriptions")) || {};
-      const ids = Object.keys(all);
-      if (ids.length) await redis.hdel("subscriptions", ...ids);
-    } else if (action === "delete" && req.body.id) {
-      await redis.hdel("subscriptions", req.body.id);
-    }
-    res.writeHead(302, { Location: `/api/admin?key=${encodeURIComponent(key)}` });
-    res.end();
-    return;
+  const action = req.body.action;
+  if (action === "clear") {
+    const all = (await redis.hgetall("subscriptions")) || {};
+    const ids = Object.keys(all);
+    if (ids.length) await redis.hdel("subscriptions", ...ids);
+  } else if (action === "delete" && req.body.id) {
+    await redis.hdel("subscriptions", req.body.id);
   }
-
-  if (req.method !== "GET") {
-    res.status(405).json({ error: "method not allowed" });
-    return;
-  }
+  // No redirect: a redirect would need the key in the Location URL. The
+  // list is rendered straight back, with the key only in hidden fields.
 
   const all = (await redis.hgetall("subscriptions")) || {};
   const entries = Object.entries(all).map(([id, raw]) => {
