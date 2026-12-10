@@ -105,10 +105,12 @@ nothing else.
   `api/notify.js` and `api/prune.js`.
 - `ADMIN_SECRET` — a separate random secret (e.g. `openssl rand -hex 32`,
   don't reuse `WEB_PUSH_NOTIFY_SECRET`) that only you know, used to open
-  `api/admin.js` in a browser: `https://baltic-monitor-push.vercel.app/api/admin?key=<ADMIN_SECRET>`.
-  Bookmark that full URL somewhere private — treat it like a password,
-  since anyone who has it can view and clear the subscription list (which
-  contains no personal data, but is still not something to hand out).
+  `api/admin.js` in a browser: open `https://baltic-monitor-push.vercel.app/api/admin`
+  and type the key into the password box (keep it in a password manager).
+  Since 2026-12-10 the key is never accepted in the URL: `?key=` links put
+  it in Vercel's request logs and browser history, so an old bookmarked
+  link now just shows the form. Anyone with the key can view and clear the
+  subscription list (no personal data, but not something to hand out).
   Until this is set, the admin page always returns "Unauthorized" to
   everyone, including you.
 - `KV_REST_API_URL` / `KV_REST_API_TOKEN` — auto-injected by Vercel when
@@ -250,3 +252,18 @@ Tripwire alerts now use Telegram HTML with every attacker-written piece
 (run titles, branch and file names) in `<code>`, which Telegram never
 turns into links. If Telegram rejects the HTML, the same words go out as
 plain text.
+
+### 2026-12-10 — admin key out of URLs
+
+Whole-project audit. `api/admin.js` took `ADMIN_SECRET` as `?key=` and,
+after every delete, redirected back to `/api/admin?key=...`. The
+2026-12-05 headers (no-referrer, no-store, frame DENY) stopped onward
+leaks, but not the two places a URL is always kept: Vercel's request
+logs and the browser's history (and history sync). Now a GET only ever
+shows a password form; the key travels in POST bodies only; actions
+render the list straight back instead of redirecting. A `?key=` URL is
+refused with a note even when the key is right. Tests: GET with the
+right key in the URL does not render the list or echo the key; POST
+renders with no redirect and no `key=` in any URL. 140/140 pass.
+**Owner: the old key has been in URLs, so rotate `ADMIN_SECRET` in
+Vercel and delete the old bookmark.**
