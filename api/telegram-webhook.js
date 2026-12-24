@@ -163,7 +163,7 @@ export default async function handler(req, res) {
       await replyToTelegram(chatId, await lockdownCommand(text.split("@")[0]));
     } else if (text === "/scan") {
       await triggerScan();
-      await replyToTelegram(chatId, "Scan triggered. It'll post here (and to the channel, if relevant) in about a minute.");
+      await replyToTelegram(chatId, "Scan started. A full scan takes about 13 minutes; the result comes here, and to the channel if the level is WATCH or higher.");
     } else if (text === "/gpsjam") {
       // Phase 1 only (see baltic-monitor's README for the full design
       // discussion): informational, on-demand, never touches scoring or
